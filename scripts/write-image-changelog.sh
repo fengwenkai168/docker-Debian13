@@ -67,6 +67,11 @@ fail() {
     exit 1
 }
 
+# Codex 在 CODEX_HOME 不存在时会先向 stderr 打印警告。
+# row 函数会把 stderr 合并进 stdout，警告会占用第一行，导致版本表写成警告文本。
+# 版本采集容器是临时的，直接创建默认目录即可。
+mkdir -p "${CODEX_HOME:-/root/.codex}"
+
 # 执行一个版本命令，要求它返回 0 且至少输出一行非空文本。
 # 第一个参数是表格标签，其余参数是要执行的命令。
 row() {
@@ -101,6 +106,8 @@ row 'pnpm' pnpm --version
 row 'OpenCode' opencode --version
 row 'DeepSeek Harness' dsh --version
 row 'Kimi Code CLI' kimi --version
+row 'Claude Code' claude --version
+row 'Codex CLI' codex --version
 row 'Python' python3 --version
 row 'pip' pip --version
 row 'venv' python3 -c 'import sys; print("随 Python %d.%d" % (sys.version_info.major, sys.version_info.minor))'
@@ -145,10 +152,10 @@ then
     exit 1
 fi
 
-# 版本表固定为 45 行；新增或删除工具时必须同步更新这个值。
+# 版本表固定为 47 行；新增或删除工具时必须同步更新这个值。
 # 系统 Chromium 不再安装；Playwright 使用自己下载的 Chromium，
 # 因此版本表只保留 Playwright 这一行。
-expected_version_rows=45
+expected_version_rows=47
 actual_version_rows="$(grep -c '^| ' "$versions_file" || true)"
 if [[ "$actual_version_rows" -ne "$expected_version_rows" ]]; then
     echo "错误：版本表应有 ${expected_version_rows} 行，实际为 ${actual_version_rows} 行。" >&2

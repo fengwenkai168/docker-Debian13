@@ -147,7 +147,7 @@ POSTGRES_PASSWORD
 
 - 只在目标文件不存在时复制
 - 不会覆盖用户已经修改过的 `AGENTS.md`
-- OpenCode、DeepSeek Harness、Kimi 等 AI 会把它作为项目级约束读取
+- OpenCode、DeepSeek Harness、Kimi、Claude Code、Codex CLI 等 AI 会把它作为项目级约束读取
 - 可以按项目需要继续修改宿主机上的 `./workspaces/AGENTS.md`
 - 约束内容包括容器限制、中文回复要求、长期修改由用户在宿主机操作、开发端口范围和数据目录说明
 
@@ -174,11 +174,13 @@ POSTGRES_PASSWORD
 | `./root/.config/glab-cli` | GitLab CLI（glab）登录配置 |
 | `./root/.config/gitea-cli` | Gitea CLI（gt）登录配置 |
 | `./root/.config/gitee` | Gitee CLI 登录配置 |
-| `./root/.claude` | Claude Code 配置、登录态和 skills |
+| `./root/.claude` | Claude Code 配置、登录态、skills 和 `.claude.json` |
 | `./root/.codex` | Codex 配置、登录态和 skills |
 | `./etc/ssh` | SSH 服务端配置和 host key |
 
 `.nocobase-runner`、`.nb-studio`、`.config/{gh,glab-cli,gitea-cli,gitee}`、`.claude` 和 `.codex` 都可能包含登录凭据，必须按敏感数据保管，不能提交到仓库或公开分享。
+
+Claude Code 通过 `CLAUDE_CONFIG_DIR=/root/.claude` 把账号信息、首次设置和 `.claude.json` 一并写入挂载目录；Codex 通过 `CODEX_HOME=/root/.codex` 使用挂载目录。两个工具登录一次后，重建容器不需要重新登录。
 
 ### 迁移数据
 
@@ -200,7 +202,7 @@ docker compose -f docker-compose.yaml exec -T dev \
 
 `--clean --if-exists` 会删除目标库中的同名对象，只应在用于恢复的空库或确认可覆盖的库上执行。
 
-如果要连同 DSH、Kimi、OpenCode、共用技能和项目文件一起迁移，必须先停止整个服务，确认 PostgreSQL 已完成正常关闭，再复制整个部署目录：
+如果要连同 DSH、Kimi、OpenCode、Claude Code、Codex CLI、共用技能和项目文件一起迁移，必须先停止整个服务，确认 PostgreSQL 已完成正常关闭，再复制整个部署目录：
 
 ```bash
 docker compose -f docker-compose.yaml stop
@@ -288,7 +290,7 @@ nb-studio login --server <应用地址>
 nb-studio skills install
 ```
 
-镜像没有安装 Claude Code / Codex 时，自动检测会失败；需要显式指定：
+Claude Code 和 Codex CLI 已经预装，`nb-studio skills install` 会自动检测；也可以显式指定：
 
 ```bash
 nb-studio skills install --tool claude
@@ -366,7 +368,32 @@ Skill 会写入 `./root/.claude/skills`、`./root/.agents/skills` 和 `./root/.c
 - OpenCode v2
 - DeepSeek Harness
 - Kimi Code CLI
+- Claude Code
+- Codex CLI
 - NocoBase 执行机（可选，运行时安装，镜像不预装）
+
+Claude Code 和 Codex CLI 是终端工具，通过 SSH 进入容器后在项目目录直接运行：
+
+```bash
+cd /workspaces/你的项目
+claude      # Claude Code
+codex       # Codex CLI
+```
+
+首次使用需要登录，容器内没有浏览器：
+
+```bash
+claude                      # 打开终端提示的地址，登录后把验证码粘回终端
+codex login --device-auth   # 在手机或电脑打开提示的地址，输入一次性代码
+```
+
+如果 Codex 的设备码登录没有开启，也可以改用 API Key：
+
+```bash
+printenv OPENAI_API_KEY | codex login --with-api-key
+```
+
+登录状态、设置和 skills 分别保存在 `./root/.claude` 和 `./root/.codex`，重建容器后仍然有效。Claude Code 自更新已关闭，升级版本时重新构建镜像即可。
 
 ### 开发工具
 
@@ -553,7 +580,7 @@ npm config get registry
 1. 拉取最新 `node:24-trixie`
 2. 禁用 Docker 构建缓存
 3. 使用 `deb.debian.org` 加快海外 Runner 的 apt 下载
-4. 安装当时最新的 npm、pnpm、OpenCode、DSH、Kimi 和其他工具
+4. 安装当时最新的 npm、pnpm、OpenCode、DSH、Kimi、Claude Code、Codex CLI 和其他工具
 5. 构建并推送 GHCR 镜像
 6. 生成实际安装版本清单
 7. 创建 GitHub Release

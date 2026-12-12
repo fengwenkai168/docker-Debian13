@@ -21,7 +21,8 @@ services:
 
       # 禁用 Docker 构建缓存。
       # 这会让每次 docker compose up --build 都重新执行 apt 和 npm 安装，
-      # 从而获取 npm 11、pnpm 11、OpenCode v2、DSH、Kimi 的最新版本。
+      # 从而获取 npm 11、pnpm 11、OpenCode v2、DSH、Kimi、Claude Code、
+      # Codex CLI 的最新版本。
       # 代价是每次构建更慢，并且必须联网。
       no_cache: true
 
@@ -48,6 +49,12 @@ services:
 
         # Kimi Code CLI 的 npm latest 版本，每次构建自动解析。
         KIMI_CODE_VERSION: "latest"
+
+        # Claude Code 的 npm latest 版本，每次构建自动解析。
+        CLAUDE_CODE_VERSION: "latest"
+
+        # Codex CLI 的 npm latest 版本，每次构建自动解析。
+        CODEX_VERSION: "latest"
 
         # Playwright npm latest 版本；同时安装配套 Chromium 浏览器。
         PLAYWRIGHT_VERSION: "latest"

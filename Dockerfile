@@ -40,6 +40,13 @@ ARG DSH_VERSION=latest
 # 如果上游发布新的 latest，下一次无缓存构建会自动升级。
 ARG KIMI_CODE_VERSION=latest
 
+# 安装 npm latest 标签对应的 Claude Code 和 Codex CLI 最新稳定版。
+# npm 包名分别为 @anthropic-ai/claude-code 和 @openai/codex，
+# 安装后分别提供 claude 和 codex 命令。
+# 两个包都自带对应平台的原生二进制，linux/amd64 和 linux/arm64 均可使用。
+ARG CLAUDE_CODE_VERSION=latest
+ARG CODEX_VERSION=latest
+
 # Playwright npm 包版本。latest 会在每次全新构建时解析当前最新稳定版。
 # Playwright 与它下载的 Chromium 浏览器版本必须匹配，因此由同一构建步骤安装。
 ARG PLAYWRIGHT_VERSION=latest
@@ -91,30 +98,34 @@ RUN if [ -n "${APT_MIRROR}" ] && [ "${APT_MIRROR}" != "deb.debian.org" ]; then \
         # 注意：受许可证影响，默认包不包含 RAR 解压支持。
         7zip \
     # 先把基础镜像自带的 npm 升级到 npm 11 系列的最新版本。
-    # 后面的 pnpm、OpenCode、DSH 和 Kimi 都使用升级后的 npm 安装。
+    # 后面的 pnpm、OpenCode、DSH、Kimi、Claude Code 和 Codex 都使用升级后的 npm 安装。
     && npm install --global "npm@${NPM_VERSION}" \
     # 在构建日志中明确显示最终 Node.js 和 npm 版本，
     # 便于确认没有因为基础镜像缓存而使用旧版本。
     && node --version \
     && npm --version \
-    # 全局安装 pnpm 11、OpenCode v2 以及 DSH/Kimi 的 npm latest 版本。
-    # 四者都安装到 Node.js 全局目录中，由 root 用户直接运行；
+    # 全局安装 pnpm 11、OpenCode v2 以及 DSH/Kimi/Claude Code/Codex 的 npm latest 版本。
+    # 这些工具都安装到 Node.js 全局目录中，由 root 用户直接运行；
     # 本镜像不会创建 dsh、kimi 或其他额外的 Linux 系统用户。
     # OPENCODE_VERSION=2 时，OpenCode 实际安装包为 @opencode/cli@2。
     # OpenCode 的 postinstall 脚本会选择适合当前 CPU/系统的原生二进制文件，
+    # Claude Code 的 postinstall 同样会挑选并安装对应平台的原生二进制，
     # 因此安装时不能添加 --ignore-scripts。
     # --allow-scripts 显式允许以下可信包执行安装脚本：
-    # - OpenCode/Kimi 的原生二进制选择
+    # - Claude Code/OpenCode/Kimi 的原生二进制选择
     # - DSH 的 spawn helper
     # - koffi/node-pty 的原生模块构建
     # - Google GenAI/protobufjs 的安装钩子
     # 不使用 --dangerously-allow-all-scripts，避免放行未知包。
+    # Codex CLI 的 npm 包只是启动器，原生二进制由 optionalDependencies 提供，不需要安装脚本。
     && npm install --global \
-        "--allow-scripts=@moonshot-ai/kimi-code,@opencode/cli,@deepseek-ai/dsh-subprocess-local,koffi,node-pty,@google/genai,protobufjs" \
+        "--allow-scripts=@anthropic-ai/claude-code,@moonshot-ai/kimi-code,@opencode/cli,@deepseek-ai/dsh-subprocess-local,koffi,node-pty,@google/genai,protobufjs" \
         "pnpm@${PNPM_VERSION}" \
         "@opencode/cli@${OPENCODE_VERSION}" \
         "@deepseek-ai/dsh@${DSH_VERSION}" \
         "@moonshot-ai/kimi-code@${KIMI_CODE_VERSION}" \
+        "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+        "@openai/codex@${CODEX_VERSION}" \
     # 输出 pnpm 实际安装版本，确认获取到 pnpm 11 系列的最新版本。
     # 校验主版本必须为 11，次版本必须不小于 11，防止依赖解析异常时
     # 安装成 pnpm 12 或低于 11.11 的旧版本。
@@ -131,6 +142,17 @@ RUN if [ -n "${APT_MIRROR}" ] && [ "${APT_MIRROR}" != "deb.debian.org" ]; then \
     # Kimi 当前要求 Node.js >= 22.19.0；Node 24 满足要求。
     # 由于使用 npm latest，上游未来提高 Node 版本要求时可能需要升级基础镜像。
     && kimi --version \
+    # 验证 Claude Code 的 claude 命令可以运行。
+    # 该命令由 postinstall 安装的原生二进制提供；
+    # 如果 --allow-scripts 漏配，构建会在这里直接失败。
+    && claude --version \
+    # 验证 Codex CLI 的 codex 命令可以运行。
+    # CODEX_HOME 指向临时目录，避免 --version 在镜像里留下临时文件；
+    # 目录必须提前创建，且不能位于 /tmp，否则 codex 会打印警告。
+    && rm -rf /root/.codex-version-check \
+    && mkdir -p /root/.codex-version-check \
+    && CODEX_HOME=/root/.codex-version-check codex --version \
+    && rm -rf /root/.codex-version-check \
     # 输出新增系统工具的版本，便于在构建日志中确认实际安装结果。
     # 这里不会固定具体小版本，每次构建会获取 Debian 13 软件源当时的最新版本。
     && git --version \
@@ -151,7 +173,9 @@ RUN if [ -n "${APT_MIRROR}" ] && [ "${APT_MIRROR}" != "deb.debian.org" ]; then \
     && rm -f /etc/ssh/ssh_host_* \
     # /run/sshd：sshd 运行所需的目录。
     # /workspaces：默认项目工作目录，同时对应 Compose 的持久化挂载。
-    && mkdir -p /run/sshd /workspaces
+    # /root/.claude、/root/.codex：AI CLI 的默认配置目录；
+    # Compose 会用持久化目录覆盖，未挂载时也能直接使用。
+    && mkdir -p /run/sshd /workspaces /root/.claude /root/.codex
 
 # ============================================================================
 # 安装通用开发工具和中文字体
@@ -225,7 +249,29 @@ ENV LANG=zh_CN.UTF-8 \
 # nocobase-runner、nb-studio 等命令。登录 shell 会读取 /etc/profile 并重置
 # PATH，因此再写一个 profile.d 片段，保证 SSH 登录后也能找到这些命令。
 ENV PATH="/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-RUN printf '%s\n' 'export PATH="/root/.local/bin:$PATH"' > /etc/profile.d/00-root-local-bin.sh
+
+# 把 Claude Code 和 Codex 的配置目录固定到已经挂载的持久化目录。
+# Claude Code 默认会把 ~/.claude.json 写在配置目录外面；
+# 设置 CLAUDE_CONFIG_DIR 后，账号信息、首次设置和 .claude.json
+# 都会写进 /root/.claude，重建容器后不需要重新登录或重新做首次设置。
+# Codex 默认使用 ~/.codex，这里显式设置 CODEX_HOME，避免依赖 HOME。
+# 同时关闭 Claude Code 自更新，版本由镜像构建统一控制。
+ENV CLAUDE_CONFIG_DIR=/root/.claude \
+    CODEX_HOME=/root/.codex \
+    DISABLE_AUTOUPDATER=1
+
+# SSH 登录会话不会自动继承镜像的 ENV，只读取 PAM 的 /etc/environment
+# 和登录 shell 的 /etc/profile.d，因此把上面的变量同时写入这两处。
+# profile.d 使用 ${变量:-默认值}，保留运行环境里已有的覆盖值；
+# /etc/environment 只支持简单的 KEY=VALUE，写入构建时的默认值。
+RUN printf '%s\n' 'export PATH="/root/.local/bin:$PATH"' > /etc/profile.d/00-root-local-bin.sh \
+    && printf 'export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-%s}"\nexport CODEX_HOME="${CODEX_HOME:-%s}"\nexport DISABLE_AUTOUPDATER="${DISABLE_AUTOUPDATER:-%s}"\n' \
+        "$CLAUDE_CONFIG_DIR" "$CODEX_HOME" "$DISABLE_AUTOUPDATER" \
+        > /etc/profile.d/00-ai-cli.sh \
+    && touch /etc/environment \
+    && printf '\nCLAUDE_CONFIG_DIR=%s\nCODEX_HOME=%s\nDISABLE_AUTOUPDATER=%s\n' \
+        "$CLAUDE_CONFIG_DIR" "$CODEX_HOME" "$DISABLE_AUTOUPDATER" \
+        >> /etc/environment
 
 # ============================================================================
 # 安装 GitHub CLI 和 PostgreSQL 16

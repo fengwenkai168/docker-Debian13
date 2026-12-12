@@ -131,7 +131,8 @@ jobs:
       # 使用 compose.yaml 构建，避免在 Workflow 中重复维护 Dockerfile 构建参数。
       # compose.yaml 已设置 build.pull=true 和 build.no_cache=true：
       # - 先拉取最新 node:24-trixie 基础镜像；
-      # - 不复用构建缓存，重新解析 npm 11、pnpm 11、OpenCode v2、DSH 和 Kimi latest。
+      # - 不复用构建缓存，重新解析 npm 11、pnpm 11、OpenCode v2、DSH、Kimi、
+      #   Claude Code 和 Codex CLI 的 latest。
       # 显式指定 -f compose.yaml，避免与 docker-compose.yaml 产生歧义警告。
       # APT_MIRROR=deb.debian.org 让海外 GitHub Runner 使用快速 Debian 源。
       - name: Build image with latest versions
