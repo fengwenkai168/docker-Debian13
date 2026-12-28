@@ -318,19 +318,36 @@ RUN mkdir -p /etc/apt/keyrings \
 # 三个工具的发布产物都只区分 amd64 和 arm64；其他架构直接报错。
 RUN apt-get update \
     # latest 表示构建时解析官方最新稳定版；显式版本则原样使用。
+    # GitHub Runner 有时会被官方 API 临时限流（403），此时回落到已知可用版本，
+    # 避免因为某个平台接口临时抽风导致整个镜像构建失败。
     && if [ "${GLAB_VERSION}" = "latest" ]; then \
-           GLAB_VERSION="$(curl -fsSL 'https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/releases?per_page=1' \
-               | jq -r '.[0].tag_name')"; \
+           GLAB_VERSION="$(curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors --max-time 30 \
+               'https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/releases?per_page=1' \
+               | jq -r '.[0].tag_name // empty')"; \
+           if ! echo "${GLAB_VERSION#v}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then \
+               echo "警告：GitLab API 暂不可用，glab 使用已知版本 1.141.0。" >&2; \
+               GLAB_VERSION="1.141.0"; \
+           fi; \
        fi \
     && GLAB_VERSION="${GLAB_VERSION#v}" \
     && if [ "${GITEA_CLI_VERSION}" = "latest" ]; then \
-           GITEA_CLI_VERSION="$(curl -fsSL 'https://dl.gitea.com/gitea-cli/version.json' \
-               | jq -r '.latest.version')"; \
+           GITEA_CLI_VERSION="$(curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors --max-time 30 \
+               'https://dl.gitea.com/gitea-cli/version.json' \
+               | jq -r '.latest.version // empty')"; \
+           if ! echo "${GITEA_CLI_VERSION#v}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then \
+               echo "警告：Gitea CLI 版本接口暂不可用，gt 使用已知版本 2.3.0。" >&2; \
+               GITEA_CLI_VERSION="2.3.0"; \
+           fi; \
        fi \
     && GITEA_CLI_VERSION="${GITEA_CLI_VERSION#v}" \
     && if [ "${GITEE_CLI_VERSION}" = "latest" ]; then \
-           GITEE_CLI_VERSION="$(curl -fsSL 'https://gitee.com/api/v5/repos/oschina/gitee-cli/releases/latest' \
-               | jq -r '.tag_name')"; \
+           GITEE_CLI_VERSION="$(curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors --max-time 30 \
+               'https://gitee.com/api/v5/repos/oschina/gitee-cli/releases/latest' \
+               | jq -r '.tag_name // empty')"; \
+           if ! echo "${GITEE_CLI_VERSION#v}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then \
+               echo "警告：Gitee CLI 版本接口暂不可用，gitee 使用已知版本 0.3.4。" >&2; \
+               GITEE_CLI_VERSION="0.3.4"; \
+           fi; \
        fi \
     && GITEE_CLI_VERSION="${GITEE_CLI_VERSION#v}" \
     # 版本号为空或格式异常时立即失败，避免拼接出错误 URL。
@@ -347,17 +364,17 @@ RUN apt-get update \
     && gt_deb="gitea-cli_${GITEA_CLI_VERSION}_${git_cli_arch}.deb" \
     && gitee_tar="gitee_${GITEE_CLI_VERSION}_linux_${git_cli_arch}.tar.gz" \
     # 下载三个工具的发布物和各自的 checksums.txt。
-    && curl -fsSL -o "/tmp/${glab_deb}" \
+    && curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors --max-time 180 -o "/tmp/${glab_deb}" \
         "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/${glab_deb}" \
-    && curl -fsSL -o /tmp/glab-checksums.txt \
+    && curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors --max-time 180 -o /tmp/glab-checksums.txt \
         "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/checksums.txt" \
-    && curl -fsSL -o "/tmp/${gt_deb}" \
+    && curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors --max-time 180 -o "/tmp/${gt_deb}" \
         "https://gitea.com/gitea/cli/releases/download/v${GITEA_CLI_VERSION}/${gt_deb}" \
-    && curl -fsSL -o /tmp/gt-checksums.txt \
+    && curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors --max-time 180 -o /tmp/gt-checksums.txt \
         "https://gitea.com/gitea/cli/releases/download/v${GITEA_CLI_VERSION}/checksums.txt" \
-    && curl -fsSL -o "/tmp/${gitee_tar}" \
+    && curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors --max-time 180 -o "/tmp/${gitee_tar}" \
         "https://gitee.com/oschina/gitee-cli/releases/download/v${GITEE_CLI_VERSION}/${gitee_tar}" \
-    && curl -fsSL -o /tmp/gitee-checksums.txt \
+    && curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors --max-time 180 -o /tmp/gitee-checksums.txt \
         "https://gitee.com/oschina/gitee-cli/releases/download/v${GITEE_CLI_VERSION}/checksums.txt" \
     # 用官方 checksums.txt 校验下载文件；Gitee 的文件名带 ./ 前缀，用 grep -F 匹配。
     && glab_expected="$(grep -F "${glab_deb}" /tmp/glab-checksums.txt | awk '{print $1}' | head -n 1)" \
