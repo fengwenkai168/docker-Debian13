@@ -566,9 +566,20 @@ function translateRequestUrl(
         return { url: rawUrl, tokenError: false, providedFixedToken: false };
     }
 
-    // 浏览器已经有 dsh 会话，或者当前请求不适合注入（非根路径、API、WebSocket）：
-    // 原样转发，靠 Cookie 认证。
-    if (!providedFixedToken && (hasSession || !allowAutoInject)) {
+    // 浏览器已经有 dsh 会话 Cookie 时不再注入 token，即使 URL 里仍带着固定 token。
+    // 否则 dsh 会把每次带 token 的访问都当成一次新登录并追加设备凭据；
+    // 这里去掉 token 后让 dsh 直接用已有 Cookie 认证。
+    if (hasSession) {
+        parsed.searchParams.delete("token");
+        return {
+            url: `${parsed.pathname}${parsed.search}`,
+            tokenError: false,
+            providedFixedToken,
+        };
+    }
+
+    // 当前请求不适合注入（非根路径、API、WebSocket）：原样转发，靠 Cookie 认证。
+    if (!providedFixedToken && !allowAutoInject) {
         return { url: rawUrl, tokenError: false, providedFixedToken: false };
     }
 

@@ -7,7 +7,7 @@
 # - sshd、PostgreSQL、OpenCode、DSH、DSH 代理和 Kimi 的实际监听端口；
 # - PostgreSQL 可以接受连接；
 # - OpenCode 的认证接口正常；
-# - DSH 已捕获真实 token，代理可以完成登录跳转；
+# - DSH 已捕获真实 token，代理入口和内部 HTTP 服务都能正常响应；
 # - Kimi Web 能返回非 5xx 响应。
 #
 # 该脚本只做只读探测，不修改任何服务状态。任何一项失败都会以非零码退出，
@@ -116,12 +116,17 @@ if [[ ! -s /run/dsh-web-token ]]; then
     fail "DSH 尚未生成真实 token"
 fi
 
-# 一次带固定 token 的请求会经过代理转换，状态码不应是 5xx。
+# 健康检查必须保持只读：不要用 ?token= 访问 DSH。
+# DSH 会把每次带 token 的访问都当成一次新浏览器登录，持续向
+# /root/.dsh/.credentials.yaml 追加设备凭据，最终拖慢启动并占满 CPU。
+# 这里只检查代理登录页可访问，以及 DSH 内部 HTTP 服务能正常响应（未登录为 401）。
 check_http_status "DSH 代理" \
-    "http://127.0.0.1:3080/" \
-    '^[123][0-9][0-9]$' \
-    --get \
-    --data-urlencode "token=${DSH_WEB_TOKEN:-}"
+    "http://127.0.0.1:3080/__login" \
+    '^200$'
+
+check_http_status "DSH" \
+    "http://127.0.0.1:3081/" \
+    '^[1-4][0-9][0-9]$'
 
 # Kimi 根路径可能返回登录页或重定向，1xx-4xx 都表示 Web 服务有响应。
 check_http_status "Kimi Web" \
