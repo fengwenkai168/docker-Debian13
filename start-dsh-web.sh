@@ -77,11 +77,11 @@ parser_pid=$!
 # 由上面的处理器同时完成日志转发和 token 捕获。
 # --patch 加载镜像内置的 Playwright MCP 补丁，不修改用户的 DSH 配置文件。
 "$dsh_bin" web \
+    --patch /opt/docker-debian13/playwright-mcp.cordis.yml \
     --no-open \
     --host 127.0.0.1 \
     --port 3081 \
     --public-url "$DSH_PUBLIC_URL" \
-    --patch /opt/docker-debian13/playwright-mcp.cordis.yml \
     >"$log_fifo" 2>&1 &
 dsh_pid=$!
 
