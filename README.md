@@ -1,6 +1,6 @@
 # Docker-Debian13
 
-自动构建的 Debian 13 开发容器镜像，内置 Node.js 24、Python、PostgreSQL 16、Playwright、常用开发工具和 AI 编程工具。
+自动构建的 Debian 13 开发容器镜像，内置 Node.js 24、Python、PostgreSQL 16、Playwright、Playwright MCP、常用开发工具和 AI 编程工具。
 
 镜像地址：
 
@@ -410,11 +410,11 @@ printenv OPENAI_API_KEY | codex login --with-api-key
 - Gitea CLI `gt`
 - Gitee CLI `gitee`
 - Noto CJK 中文字体和彩色 Emoji 字体
-- Playwright 包和 Playwright 专用 Chromium 浏览器
+- Playwright、`@playwright/test`、Playwright MCP 和 Playwright 专用 Chromium 浏览器
 
 ### Playwright
 
-Playwright 本体和它管理的 Chromium 浏览器已经内置，浏览器文件位于：
+Playwright、`@playwright/test` 和它管理的 Chromium 浏览器已经内置，浏览器文件位于：
 
 ```text
 /ms-playwright
@@ -426,33 +426,83 @@ Playwright 本体和它管理的 Chromium 浏览器已经内置，浏览器文�
 playwright --version
 ```
 
-项目目录中可以直接通过 CommonJS 引用 Playwright：
+项目目录中可以直接使用 CommonJS 的 `require` 或 ESM 的 `import` 引用 Playwright：
 
 ```javascript
-const { chromium } = require('playwright');
+import { chromium } from 'playwright';
 
-(async () => {
-  const browser = await chromium.launch();
-  const page = await browser.newPage();
-  await page.goto('https://example.com');
-  await page.screenshot({ path: '/workspaces/example.png', fullPage: true });
-  await browser.close();
-})();
+const browser = await chromium.launch();
+const page = await browser.newPage();
+await page.goto('https://example.com');
+await page.screenshot({ path: '/workspaces/example.png', fullPage: true });
+await browser.close();
 ```
 
-运行：
+保存为 `.mjs` 后运行：
 
 ```bash
-node your-playwright-script.js
+node your-playwright-script.mjs
+```
+
+也可以直接运行 Playwright Test（测试里使用 `@playwright/test`）：
+
+```javascript
+import { test, expect } from '@playwright/test';
+
+test('page title', async ({ page }) => {
+  await page.goto('https://example.com');
+  await expect(page).toHaveTitle(/Example/);
+});
+```
+
+```bash
+playwright test
 ```
 
 说明：
 
 - `/usr/local/bin/playwright` 是 Playwright CLI
-- `/opt/playwright/node_modules` 通过 `NODE_PATH` 提供给项目脚本使用
+- `/opt/playwright/node_modules` 同时通过 `NODE_PATH` 和根目录 `/node_modules` 软链接提供给项目脚本
+- 项目自己安装的依赖优先于全局安装
 - Playwright 使用自己下载的 Chromium，不依赖系统浏览器；镜像不再安装 `/usr/bin/chromium`
+- `/usr/local/bin/playwright-chromium` 指向 Playwright 当前使用的 Chromium 可执行文件
 - 容器以 root 运行，Playwright 默认关闭 Chromium sandbox
-- AI 编程工具可以直接执行 `playwright` 命令或运行上述脚本
+- AI 编程工具可以直接执行 `playwright` 命令、运行测试或执行上述脚本
+
+### Playwright MCP
+
+镜像只安装一个 Playwright MCP 服务，供容器内的 AI 工具通过浏览器打开页面、点击元素和截图：
+
+```text
+/opt/playwright-mcp
+/usr/local/bin/playwright-mcp
+/usr/local/bin/playwright-mcp-run
+```
+
+`playwright-mcp-run` 是统一启动包装，自动带好以下参数：
+
+- 使用 `--headless` 无界面运行
+- 使用 `--no-sandbox`，适配容器 root 环境
+- 使用 `--isolated`，每次使用独立临时会话，不保存网站登录状态
+- 直接复用 `/usr/local/bin/playwright-chromium`，不额外下载浏览器
+- 自动输出文件放到 `/tmp/playwright-mcp-output`
+
+容器启动时会检查并自动为以下工具补上名为 `playwright` 的 MCP 配置，已有配置不会覆盖：
+
+- OpenCode
+- Claude Code
+- Codex CLI
+- Kimi Code
+- DeepSeek Harness（Web 启动时通过内置补丁加载）
+
+配置写入各自的持久化目录，重建容器后仍然保留；如果手动删掉 `playwright` 这一项，下次容器启动会自动补回。配置在容器启动时写入，重建前已经打开的会话不会自动获得新配置，重建后请新建会话使用。
+
+说明：
+
+- Playwright MCP 按需启动，不用时不会常驻；每个 AI 工具使用自己的临时浏览器进程，互不干扰
+- 默认不保留网站登录状态；如确需保存登录，可修改 `/usr/local/bin/playwright-mcp-run` 去掉 `--isolated` 并自行指定用户数据目录
+- 手动检查命令：`playwright-mcp --version`
+- Playwright MCP 同样以 root 权限运行并无界面复用 Chromium，只用于可信项目和可信网址
 
 ### 网络与排障
 
@@ -612,7 +662,7 @@ GitHub Release 也使用同一个语义版本。Release 附带的 `docker-compos
 - 容器内可登录的 Linux 用户只有 `root`。
 - PostgreSQL 使用系统服务用户 `postgres` 运行，但该用户不能用于 SSH 登录。
 - OpenCode 的用户名固定为 `opencode`，这是 OpenCode 的 HTTP Basic Auth 用户名，不是 Linux 用户。
-- Playwright 使用的 Chromium 在 root 下默认关闭 sandbox，只用于可信的自动化任务，不要用它浏览不可信网页。
+- Playwright 和 Playwright MCP 使用的 Chromium 在 root 下默认关闭 sandbox，只用于可信的自动化任务，不要用它浏览不可信网页。
 - PostgreSQL 宿主机 2223（容器 5432）、SSH 2222、OpenCode 2225（容器 4096）、Kimi 2226（容器 58627）、DSH 2224（容器 3080）默认监听所有网卡，公网部署必须修改默认密码并限制防火墙。
 - PostgreSQL 默认允许任意 IPv4/IPv6 来源使用 SCRAM 密码认证；如果不需要远程数据库访问，请收紧 `pg_hba.conf` 规则或关闭宿主机 2223 映射。
 - DeepSeek Harness 的登录密码/Token 和 Kimi 的 Token 都是长期凭证，不要在公开场所泄露。

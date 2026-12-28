@@ -136,6 +136,7 @@ row 'htop' htop --version
 row 'Noto CJK' dpkg-query -W '-f=${Version}' fonts-noto-cjk
 row 'Fontconfig' fc-list --version
 row 'Playwright' playwright --version
+row 'Playwright MCP' playwright-mcp --version
 row 'iproute2' ip -V
 row 'lsof' dpkg-query -W '-f=${Version}' lsof
 row 'strace' strace -V
@@ -152,10 +153,10 @@ then
     exit 1
 fi
 
-# 版本表固定为 47 行；新增或删除工具时必须同步更新这个值。
+# 版本表固定为 48 行；新增或删除工具时必须同步更新这个值。
 # 系统 Chromium 不再安装；Playwright 使用自己下载的 Chromium，
-# 因此版本表只保留 Playwright 这一行。
-expected_version_rows=47
+# 因此浏览器版本只通过 Playwright 和 Playwright MCP 两行体现。
+expected_version_rows=48
 actual_version_rows="$(grep -c '^| ' "$versions_file" || true)"
 if [[ "$actual_version_rows" -ne "$expected_version_rows" ]]; then
     echo "错误：版本表应有 ${expected_version_rows} 行，实际为 ${actual_version_rows} 行。" >&2

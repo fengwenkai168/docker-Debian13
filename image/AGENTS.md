@@ -108,6 +108,15 @@ AI 不要直接在运行中的容器里修改这些内容后宣称完成。AI �
 
 例外：`/var/lib/postgresql/data` 是持久化挂载，不会丢。
 
+## 浏览器和页面测试
+
+- 镜像已预装 Playwright、`@playwright/test` 和 Playwright MCP。
+- 可以直接执行 `playwright` 命令、`playwright test` 或运行 Playwright 脚本；`require('playwright')` 和 `import { chromium } from 'playwright'` 都可使用。
+- 镜像没有系统 Chrome，不要查找 `chromium` 或 `google-chrome`；浏览器入口是 `/usr/local/bin/playwright-chromium`。
+- 如果当前 AI 工具提供名为 `playwright` 的 MCP 工具（`mcp__playwright__*`），需要查看页面、点击、填表或截图时优先直接使用。
+- Playwright MCP 默认无界面、临时独立会话，不保存网站登录状态，自动输出文件在 `/tmp/playwright-mcp-output`。
+- 浏览器同样以 root 权限运行，只用于访问可信项目和可信网址。
+
 ## 数据和凭据
 
 - 用户要求迁移或备份时，优先使用数据库导出和停止服务后的完整备份，不要直接复制正在写入的数据目录。

@@ -51,6 +51,10 @@ ARG CODEX_VERSION=latest
 # Playwright 与它下载的 Chromium 浏览器版本必须匹配，因此由同一构建步骤安装。
 ARG PLAYWRIGHT_VERSION=latest
 
+# Playwright MCP 服务版本。latest 会在每次全新构建时解析当前最新稳定版。
+# MCP 使用独立目录安装，并复用上面安装的 Playwright Chromium，避免重复下载浏览器。
+ARG PLAYWRIGHT_MCP_VERSION=latest
+
 # GitLab / Gitea / Gitee 官方 CLI 版本。
 # latest 表示构建时通过官方发布信息解析当前最新稳定版；
 # 需要固定版本时可用 --build-arg 覆盖，例如 GLAB_VERSION=1.133.0。
@@ -385,29 +389,51 @@ RUN apt-get update \
     && command -v gitee
 
 # ============================================================================
-# 安装 uv、Playwright 本体和 Playwright 专用 Chromium
+# 安装 uv、Playwright 本体、Playwright Test 和 Playwright 专用 Chromium
 # ============================================================================
 # uv 没有 Debian 13 官方包，使用 Astral 官方安装器。
 # Playwright 安装在独立目录 /opt/playwright，避免污染项目依赖；
 # 同时下载与 Playwright 版本配套的 Chromium 浏览器和系统依赖。
+# @playwright/mcp 单独安装在 /opt/playwright-mcp，避免它的依赖版本影响测试包。
 #
 # NODE_PATH 让任意工作目录中的 CommonJS 脚本可以直接 require("playwright")；
+# 根目录 /node_modules 软链接让 ESM 的 import 写法也能找到全局 Playwright 包；
 # PLAYWRIGHT_BROWSERS_PATH 固定浏览器安装位置，保证运行时能找到浏览器。
 ENV NODE_PATH=/opt/playwright/node_modules \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
+# 复制 Playwright MCP 的启动包装、构建检查和启动配置脚本。
+# 这些脚本需要参与下面的构建验证，所以提前复制。
+COPY image/playwright-mcp-run.sh /usr/local/bin/playwright-mcp-run
+COPY image/check-playwright-mcp.cjs /usr/local/bin/check-playwright-mcp.cjs
+COPY image/configure-playwright-mcp.cjs /usr/local/bin/configure-playwright-mcp.cjs
+
 RUN curl -LsSf https://astral.sh/uv/install.sh \
         | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh \
     && apt-get update \
-    # 在独立目录初始化一个 Node 项目并安装 Playwright。
+    # 在独立目录初始化一个 Node 项目并安装 Playwright 与 @playwright/test。
     && mkdir -p /opt/playwright /ms-playwright \
     && (cd /opt/playwright \
         && npm init --yes >/dev/null \
-        && npm install --omit=dev "playwright@${PLAYWRIGHT_VERSION}") \
+        && npm install --omit=dev "playwright@${PLAYWRIGHT_VERSION}" "@playwright/test@${PLAYWRIGHT_VERSION}") \
     # 提供全局 playwright 命令，同时保留 /opt/playwright 的模块路径。
     && ln -sf /opt/playwright/node_modules/.bin/playwright /usr/local/bin/playwright \
+    # 让任意项目目录中的 ESM import 也能向上查找到这里的 node_modules。
+    && test ! -e /node_modules \
+    && ln -s /opt/playwright/node_modules /node_modules \
     # 下载 Playwright 专用 Chromium，并用官方 --with-deps 补齐运行库。
     && playwright install --with-deps chromium \
+    # 为 Chromium 提供稳定路径，供 Playwright MCP 复用，不再下载第二份浏览器。
+    && chromium_bin="$(find /ms-playwright -path '*/chromium-*/chrome-linux*/chrome' -type f -print -quit)" \
+    && test -n "$chromium_bin" \
+    && ln -sfn "$chromium_bin" /usr/local/bin/playwright-chromium \
+    # 单独安装 Playwright MCP，提供全局 playwright-mcp 命令。
+    && mkdir -p /opt/playwright-mcp \
+    && (cd /opt/playwright-mcp \
+        && npm init --yes >/dev/null \
+        && npm install --omit=dev "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}") \
+    && ln -sf /opt/playwright-mcp/node_modules/.bin/playwright-mcp /usr/local/bin/playwright-mcp \
+    && chmod 0755 /usr/local/bin/playwright-mcp-run /usr/local/bin/check-playwright-mcp.cjs /usr/local/bin/configure-playwright-mcp.cjs \
     && npm cache clean --force \
     && rm -rf /var/lib/apt/lists/* \
     # 输出关键工具版本并在缺失时让构建失败。
@@ -418,13 +444,21 @@ RUN curl -LsSf https://astral.sh/uv/install.sh \
     && python3 -m venv /tmp/venv-check \
     && /tmp/venv-check/bin/python --version \
     && rm -rf /tmp/venv-check \
-    # 验证 Playwright 命令、模块和浏览器目录都存在。
+    # 验证 Playwright 命令、模块、浏览器目录和 MCP 命令都存在。
     && playwright --version \
     && command -v playwright \
+    && command -v playwright-mcp \
+    && test -x /usr/local/bin/playwright-chromium \
     && test -n "$(find /ms-playwright -mindepth 1 -maxdepth 1 -type d -print -quit)" \
+    # 验证 CommonJS 和 ESM 两种 import/require 写法都能找到全局安装的包。
+    && (cd /tmp \
+        && node --input-type=module -e 'import { chromium } from "playwright"; import { test, expect } from "@playwright/test"; if (!chromium || !test || !expect) throw new Error("Playwright ESM import failed"); console.log("Playwright ESM import OK");') \
     # 真正启动一次 Playwright 自带 Chromium，验证浏览器和系统依赖完整。
     # 容器以 root 运行，Playwright 的 chromiumSandbox 默认关闭，无需手工加 --no-sandbox。
     && node -e 'const { chromium } = require("playwright"); (async () => { const browser = await chromium.launch(); const page = await browser.newPage(); await page.setContent("<title>playwright-ok</title>"); if (await page.title() !== "playwright-ok") throw new Error("unexpected page title"); await browser.close(); console.log("Playwright Chromium launch OK"); })().catch((error) => { console.error(error); process.exit(1); });' \
+    # 验证 Playwright MCP 能启动并复用已有 Chromium 打开测试页面。
+    && playwright-mcp --version \
+    && node /usr/local/bin/check-playwright-mcp.cjs \
     && gh --version \
     && psql --version \
     && /usr/lib/postgresql/16/bin/postgres --version \
@@ -516,6 +550,10 @@ COPY docker-compose.yaml /opt/docker-debian13/docker-compose.yaml
 COPY image/AGENTS.md /opt/docker-debian13/AGENTS.md
 COPY image/AGENTS.md /workspaces/AGENTS.md
 
+# 打包 DeepSeek Harness 的 Playwright MCP 补丁文件。
+# start-dsh-web.sh 启动 dsh web 时通过 --patch 加载，不需要修改用户的 DSH 配置。
+COPY image/playwright-mcp.cordis.yml /opt/docker-debian13/playwright-mcp.cordis.yml
+
 # 确保容器初始化、启动和健康检查脚本都具有可执行权限。
 RUN chmod 0755 \
     /usr/local/bin/docker-entrypoint.sh \
@@ -523,7 +561,10 @@ RUN chmod 0755 \
     /usr/local/bin/start-kimi-web.sh \
     /usr/local/bin/start-postgres.sh \
     /usr/local/bin/start-nocobase-runner.sh \
-    /usr/local/bin/healthcheck.sh
+    /usr/local/bin/healthcheck.sh \
+    /usr/local/bin/playwright-mcp-run \
+    /usr/local/bin/check-playwright-mcp.cjs \
+    /usr/local/bin/configure-playwright-mcp.cjs
 
 # 容器以 root 运行，而 /workspaces 由宿主机用户挂载，git 会因此拒绝操作这些仓库。
 # 在系统级配置中信任 /workspaces 下的仓库，确保 OpenCode 的变更审查、快照和

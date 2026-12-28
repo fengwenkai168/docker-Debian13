@@ -121,6 +121,14 @@ if [[ -d /root/.nocobase-runner ]] && ! mountpoint -q /root/.nocobase-runner; th
     echo "警告：/root/.nocobase-runner 未挂载到宿主机，重建容器会丢失 NocoBase 执行机注册。" >&2
 fi
 
+# 为容器内的 AI 工具补齐 Playwright MCP 配置。
+# 配置文件位于宿主机挂载的持久化目录中，不能只在构建镜像时写入；
+# 这里每次启动检查一次，只在缺少 playwright 这一项时添加，不覆盖已有配置。
+# 任何单个工具的配置错误都只打印警告，不阻塞容器启动。
+if ! node /usr/local/bin/configure-playwright-mcp.cjs; then
+    echo "警告：Playwright MCP 配置检查失败，不影响容器继续启动。" >&2
+fi
+
 # "$@" 是 Docker 传给 ENTRYPOINT 的全部参数，默认来自 Dockerfile 的 CMD。
 # exec 用目标进程替换当前 Bash 进程，使 supervisord 成为容器主进程，
 # 从而能直接接收 docker stop 发送的 SIGTERM 等信号并正确停止子服务。

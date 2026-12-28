@@ -1,0 +1,14 @@
+# 为 DeepSeek Harness 提供 Playwright 浏览器 MCP。
+# start-dsh-web.sh 启动 dsh web 时会通过 --patch 加载此文件。
+# 其他 dsh profile 可手动传入同一路径加载：
+#   dsh <profile> --patch /opt/docker-debian13/playwright-mcp.cordis.yml
+- insert:
+    - id: playwright-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: playwright
+        transport: stdio
+        command: /usr/local/bin/playwright-mcp-run
+        args: []
+        env: {}
+        cwd: !!js process.cwd()

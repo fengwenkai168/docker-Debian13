@@ -59,6 +59,9 @@ services:
         # Playwright npm latest 版本；同时安装配套 Chromium 浏览器。
         PLAYWRIGHT_VERSION: "latest"
 
+        # Playwright MCP npm latest 版本；复用 Playwright 自带的 Chromium。
+        PLAYWRIGHT_MCP_VERSION: "latest"
+
         # GitLab / Gitea / Gitee 官方 CLI；latest 表示构建时解析最新稳定版。
         GLAB_VERSION: "latest"
         GITEA_CLI_VERSION: "latest"
