@@ -2,10 +2,10 @@
 #
 # 功能：
 #   1. 推送到 main/master 分支时自动构建。
-#   2. 每月 1 日和 15 日 UTC 02:00 定时重建，约每两周一次。
+#   2. 每周一 UTC 02:00 定时重建。
 #   3. 支持在 Actions 页面手动触发。
 #   4. 构建时使用 compose.yaml 的 pull/no_cache，重新获取最新基础镜像和 npm 包。
-#   5. 推送镜像到 GitHub Container Registry（GHCR）。
+#   5. 推送镜像到 GitHub Container Registry（GHCR），只保留最近 5 个镜像包版本。
 #   6. 生成实际安装版本清单，写入 Actions 摘要、Artifact 和 GitHub Release。
 #   7. 把版本清单写入 README.md 的更新日志区域，并提交回默认分支。
 #
@@ -49,11 +49,9 @@ on:
       # Actions 提交 README 更新时使用的是 GITHUB_TOKEN，
       # GitHub 本身也不会因此再次触发工作流，避免循环构建。
 
-  # 每月 1 日和 15 日 UTC 02:00 自动构建，约每两周一次。
-  # GitHub Actions cron 不支持严格的“每 14 天”，因此使用每月两次实现。
-  # 想每周构建可改为：cron: "0 2 * * 1"
+  # 每周一 UTC 02:00 自动构建。
   schedule:
-    - cron: "0 2 1,15 * *"
+    - cron: "0 2 * * 1"
 
   # 允许在 GitHub Actions 页面点击 “Run workflow” 手动构建。
   workflow_dispatch:
@@ -239,6 +237,85 @@ jobs:
         run: |
           docker push "$IMAGE_NAME:latest"
           docker push "$IMAGE_NAME:${APP_VERSION}"
+
+      # GHCR 只保留最近 5 个镜像包版本，自动删除更早的版本。
+      # 始终保留 latest 标签所在版本，避免普通部署拉取不到镜像。
+      - name: Clean up old GHCR package versions
+        uses: actions/github-script@v7
+        env:
+          PACKAGE_NAME: ${{ github.event.repository.name }}
+          TARGET_TAG: ${{ steps.version.outputs.app_version }}
+          KEEP_VERSIONS: "5"
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const owner = context.repo.owner;
+            const ownerType = context.payload.repository.owner.type;
+            const packageName = process.env.PACKAGE_NAME.toLowerCase();
+            const targetTag = process.env.TARGET_TAG;
+            const keepCount = Number(process.env.KEEP_VERSIONS);
+
+            if (!Number.isInteger(keepCount) || keepCount < 1) {
+              throw new Error(`Invalid KEEP_VERSIONS: ${process.env.KEEP_VERSIONS}`);
+            }
+
+            const isOrg = ownerType === "Organization";
+            const listPath = isOrg
+              ? "GET /orgs/{org}/packages/container/{package_name}/versions"
+              : "GET /users/{username}/packages/container/{package_name}/versions";
+            const deletePath = isOrg
+              ? "DELETE /orgs/{org}/packages/container/{package_name}/versions/{package_version_id}"
+              : "DELETE /users/{username}/packages/container/{package_name}/versions/{package_version_id}";
+            const ownerParams = isOrg
+              ? { org: owner, package_name: packageName }
+              : { username: owner, package_name: packageName };
+
+            const getTags = (version) => version.metadata?.container?.tags ?? [];
+            const listVersions = async () => {
+              const versions = [];
+              for (let page = 1; ; page += 1) {
+                const response = await github.request(listPath, {
+                  ...ownerParams,
+                  per_page: 100,
+                  page,
+                });
+                if (!Array.isArray(response.data) || response.data.length === 0) break;
+                versions.push(...response.data);
+                if (response.data.length < 100) break;
+              }
+              return versions;
+            };
+
+            // 等待刚推送的语义版本出现在 GHCR 列表里，避免在列表尚未刷新时误清理。
+            let versions = [];
+            for (let attempt = 1; attempt <= 12; attempt += 1) {
+              versions = await listVersions();
+              if (versions.some((version) => getTags(version).includes(targetTag))) break;
+              if (attempt === 12) {
+                throw new Error(`GHCR package version tag ${targetTag} did not appear in time`);
+              }
+              await new Promise((resolve) => setTimeout(resolve, 5000));
+            }
+
+            versions.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+            const latestVersion = versions.find((version) => getTags(version).includes("latest"));
+            const keptIds = new Set();
+            if (latestVersion) keptIds.add(latestVersion.id);
+            for (const version of versions) {
+              if (keptIds.size >= keepCount) break;
+              keptIds.add(version.id);
+            }
+
+            const toDelete = versions.filter((version) => !keptIds.has(version.id));
+            for (const version of toDelete) {
+              const tags = getTags(version);
+              await github.request(deletePath, {
+                ...ownerParams,
+                package_version_id: version.id,
+              });
+              core.info(`Deleted GHCR package version ${version.id} (${tags.join(", ") || "untagged"})`);
+            }
+            core.info(`Kept ${keptIds.size} GHCR package versions, deleted ${toDelete.length}.`);
 
       # 镜像推送成功后，立即创建并推送 Git 语义版本标签。
       # 后续 Release 直接使用这个已存在的标签。

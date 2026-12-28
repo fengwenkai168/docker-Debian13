@@ -574,7 +574,7 @@ npm config get registry
 触发方式：
 
 - 推送到 `main` 或 `master`
-- 每月 1 日和 15 日 UTC 02:00 定时构建，约每两周一次
+- 每周一 UTC 02:00 定时构建
 - 在 Actions 页面手动触发
 
 每次构建都会：
@@ -583,7 +583,7 @@ npm config get registry
 2. 禁用 Docker 构建缓存
 3. 使用 `deb.debian.org` 加快海外 Runner 的 apt 下载
 4. 安装当时最新的 npm、pnpm、OpenCode、DSH、Kimi、Claude Code、Codex CLI 和其他工具
-5. 构建并推送 GHCR 镜像
+5. 构建并推送 GHCR 镜像，只保留最近 5 个镜像包版本，自动清理更早版本
 6. 生成实际安装版本清单
 7. 创建 GitHub Release
 8. 更新本 README 的更新日志并提交回默认分支
