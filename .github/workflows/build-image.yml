@@ -13,6 +13,11 @@
 #   - contents: write 用于创建 GitHub Release 和提交 README 更新。
 #   - packages: write 用于推送 ghcr.io 镜像。
 #
+# 仓库 Secret：
+#   - WORKFLOW_PAT：具有 repo 和 workflow 权限的 Personal Access Token。
+#     GitHub 自带的 GITHUB_TOKEN 没有 workflows 权限，当要推送的提交涉及
+#     .github/workflows/ 修改时会拒绝推送版本标签；检出和后续 Git 推送改用该令牌。
+#
 # 镜像地址：
 #   ghcr.io/<GitHub 用户名或组织>/<仓库名>:latest
 #   ghcr.io/<GitHub 用户名或组织>/<仓库名>:v0.0.1
@@ -80,10 +85,12 @@ jobs:
 
     steps:
       # 检出完整 Git 历史，便于后面把 README 更新 rebase 到最新默认分支。
+      # 使用 WORKFLOW_PAT 检出，使后续推送版本标签和 README 提交时具备 workflows 权限。
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          token: ${{ secrets.WORKFLOW_PAT }}
 
       # GHCR 镜像名必须全部小写。
       # GitHub 用户名/组织名可能包含大写字母，因此用 Bash 的 ,, 转换成小写。

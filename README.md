@@ -588,6 +588,8 @@ npm config get registry
 7. 创建 GitHub Release
 8. 更新本 README 的更新日志并提交回默认分支
 
+需要在仓库 **Settings → Secrets and variables → Actions** 配置一个名为 `WORKFLOW_PAT` 的 Repository secret，值是勾选 `repo` 和 `workflow` 权限的 GitHub Personal Access Token。工作流用它检出代码并推送版本标签和 README 提交；否则当提交包含 `.github/workflows/` 修改时，GitHub 会拒绝机器人推送标签。
+
 如果默认分支启用了分支保护，需要允许 GitHub Actions Bot 直接推送，或者把最后一步改成自动创建 Pull Request，否则镜像和 Release 会成功，但 README 提交会失败。
 
 镜像标签：
