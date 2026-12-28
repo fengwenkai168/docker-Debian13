@@ -568,8 +568,13 @@ function translateRequestUrl(
 
     // 浏览器已经有 dsh 会话 Cookie 时不再注入 token，即使 URL 里仍带着固定 token。
     // 否则 dsh 会把每次带 token 的访问都当成一次新登录并追加设备凭据；
-    // 这里去掉 token 后让 dsh 直接用已有 Cookie 认证。
+    // 只有确实带 token 时才去掉它并让 dsh 直接用已有 Cookie 认证。
+    // 普通请求必须原样转发，不能用 URLSearchParams 重新编码整个查询串，
+    // 否则会改写 DSH 插件脚本地址里的 ??、@、/ 等字符，导致脚本 404。
     if (hasSession) {
+        if (!hasToken) {
+            return { url: rawUrl, tokenError: false, providedFixedToken: false };
+        }
         parsed.searchParams.delete("token");
         return {
             url: `${parsed.pathname}${parsed.search}`,
